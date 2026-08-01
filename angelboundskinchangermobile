@@ -1,0 +1,1090 @@
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+local CoreGui = game:GetService("CoreGui")
+
+local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
+local localplayer = player
+
+shared.Glory = shared.Glory or {
+    skins = {
+        enabled = true,
+        weapons = {
+            ["[Double-Barrel SG]"] = "Galaxy",
+            ["[Revolver]"] = "Galaxy",
+            ["[TacticalShotgun]"] = "Galaxy",
+            ["[Knife]"] = "GPO-Knife Prestige",
+        },
+    },
+}
+
+local cfg = shared.Glory
+local knifedata = {}
+local toolregistry = {}
+
+local defaultSkinOptions = {
+    "Galaxy",
+    "GPO-Knife Prestige",
+    "Heaven",
+    "Love Kukri",
+    "Purple Dagger",
+    "Blue Dagger",
+    "Green Dagger",
+    "Red Dagger",
+    "Portal",
+    "Emerald Butterfly",
+    "Boy",
+    "Girl",
+    "Dragon",
+    "Void",
+    "Wild West",
+    "Iced Out",
+    "Reptile",
+    "Emerald",
+    "Ribbon",
+}
+
+local skinOptions = {}
+local selectedSkin = nil
+local currentTool = nil
+local skinFrame, selectedLabel, equippedLabel
+
+local function getEquippedTool()
+    local char = localplayer.Character
+    if not char then
+        return nil
+    end
+
+    for _, child in ipairs(char:GetChildren()) do
+        if child:IsA("Tool") then
+            return child
+        end
+    end
+
+    return nil
+end
+
+local function getValidSkinsForTool(tool)
+    local result = {}
+    if tool then
+        local skinmodules = ReplicatedStorage:FindFirstChild("SkinModules")
+        if skinmodules then
+            local ok, skinmodulesreq = pcall(function()
+                return require(skinmodules)
+            end)
+            if ok and skinmodulesreq then
+                if tool.Name == "[Knife]" then
+                    local knivesFolder = skinmodules:FindFirstChild("Knives")
+                    if knivesFolder then
+                        for _, child in ipairs(knivesFolder:GetChildren()) do
+                            if child.Name then
+                                table.insert(result, child.Name)
+                            end
+                        end
+                    end
+                else
+                    local toolSkins = skinmodulesreq[tool.Name]
+                    if toolSkins then
+                        for skinName, _ in pairs(toolSkins) do
+                            table.insert(result, skinName)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if #result == 0 then
+        for _, skinName in ipairs(defaultSkinOptions) do
+            table.insert(result, skinName)
+        end
+    end
+
+    table.sort(result)
+    return result
+end
+
+local function updateSkinMenu(tool)
+    if not skinFrame then
+        return
+    end
+
+    local previousSkin = selectedSkin
+    skinOptions = getValidSkinsForTool(tool)
+
+    if previousSkin and table.find(skinOptions, previousSkin) then
+        selectedSkin = previousSkin
+    elseif tool and cfg.skins.weapons[tool.Name] and table.find(skinOptions, cfg.skins.weapons[tool.Name]) then
+        selectedSkin = cfg.skins.weapons[tool.Name]
+    else
+        selectedSkin = skinOptions[1]
+    end
+    currentTool = tool
+
+    if selectedLabel then
+        selectedLabel.Text = "Selected Skin: " .. (selectedSkin or "None")
+    end
+    if equippedLabel then
+        equippedLabel.Text = "Equipped Tool: " .. (tool and tool.Name or "None")
+    end
+
+    for _, child in ipairs(skinFrame:GetChildren()) do
+        if child:IsA("TextButton") then
+            child:Destroy()
+        end
+    end
+
+    for _, skinName in ipairs(skinOptions) do
+        local buttonColor = skinName == selectedSkin and Color3.fromRGB(90, 60, 180) or Color3.fromRGB(132, 92, 255)
+        local skinButton = createButton(skinFrame, skinName, 0, 0, 150, 36, buttonColor)
+        skinButton.TextWrapped = true
+        skinButton.TextXAlignment = Enum.TextXAlignment.Center
+        skinButton.TextYAlignment = Enum.TextYAlignment.Center
+        skinButton.MouseButton1Click:Connect(function()
+            selectedSkin = skinName
+            if selectedLabel then
+                selectedLabel.Text = "Selected Skin: " .. selectedSkin
+            end
+            for _, btn in ipairs(skinFrame:GetChildren()) do
+                if btn:IsA("TextButton") then
+                    btn.BackgroundColor3 = btn.Text == selectedSkin and Color3.fromRGB(90, 60, 180) or Color3.fromRGB(132, 92, 255)
+                end
+            end
+        end)
+    end
+
+    skinFrame.CanvasSize = UDim2.new(0, 0, 0, math.ceil(#skinOptions / 3) * 44)
+end
+
+local function applySelectedSkinToEquipped()
+    if not selectedSkin then
+        return false, "No skin selected"
+    end
+
+    local tool = getEquippedTool()
+    if not tool then
+        return false, "No tool equipped"
+    end
+
+    if tool.Name == "[Knife]" then
+        if not knifeskins[selectedSkin] then
+            return false, "Selected skin is not valid for knives"
+        end
+        cfg.skins.weapons[tool.Name] = selectedSkin
+        applyknife(localplayer.Character, tool, selectedSkin)
+        return true, "Applied " .. selectedSkin .. " to " .. tool.Name
+    end
+
+    cfg.skins.weapons[tool.Name] = selectedSkin
+    applygun(tool, selectedSkin)
+    return true, "Applied " .. selectedSkin .. " to " .. tool.Name
+end
+
+local function clearCurrentSkin()
+    local tool = getEquippedTool()
+    if not tool then
+        return false, "No tool equipped"
+    end
+
+    cfg.skins.weapons[tool.Name] = ""
+    if tool.Name == "[Knife]" then
+        cleanknife(tool)
+    else
+        local orig = tool:FindFirstChildOfClass("MeshPart")
+        if orig then
+            orig.Transparency = 0
+        end
+    end
+
+    selectedSkin = nil
+    if selectedLabel then
+        selectedLabel.Text = "Selected Skin: None"
+    end
+
+    return true, "Cleared skin"
+end
+
+local function refreshToolLabels(tool)
+    if equippedLabel then
+        equippedLabel.Text = "Equipped Tool: " .. (tool and tool.Name or "None")
+    end
+    if selectedLabel then
+        selectedLabel.Text = "Selected Skin: " .. (selectedSkin or "None")
+    end
+end
+
+local knifeskins = {
+    ["Golden Age Tanto"] = {
+        soundid = "rbxassetid://5917819099",
+        animationid = "rbxassetid://13473404819",
+        positionoffset = Vector3.new(0, -0.20, -1.2),
+        rotationoffset = Vector3.new(90, 263.7, 180),
+    },
+    ["GPO-Knife"] = {
+        soundid = "rbxassetid://4604390759",
+        animationid = "rbxassetid://14014278925",
+        positionoffset = Vector3.new(0.00, -0.32, -1.07),
+        rotationoffset = Vector3.new(90, -97.4, 90),
+    },
+    ["GPO-Knife Prestige"] = {
+        soundid = "rbxassetid://4604390759",
+        animationid = "rbxassetid://14014278925",
+        positionoffset = Vector3.new(0.00, -0.32, -1.07),
+        rotationoffset = Vector3.new(90, -97.4, 90),
+    },
+    ["Heaven"] = {
+        soundid = "rbxassetid://14489860007",
+        animationid = "rbxassetid://14500266726",
+        positionoffset = Vector3.new(-0.02, -0.82, 0.20),
+        rotationoffset = Vector3.new(64.42, 3.79, 0.00),
+    },
+    ["Love Kukri"] = {
+        soundid = "",
+        animationid = "",
+        positionoffset = Vector3.new(-0.14, 0.14, -1.62),
+        rotationoffset = Vector3.new(-90.00, 180.00, -4.97),
+        particle = true,
+        textureid = "rbxassetid://12124159284",
+    },
+    ["Purple Dagger"] = {
+        soundid = "rbxassetid://17822743153",
+        animationid = "rbxassetid://17824999722",
+        positionoffset = Vector3.new(-0.13, -0.24, -1.80),
+        rotationoffset = Vector3.new(89.05, 96.63, 180.00),
+    },
+    ["Blue Dagger"] = {
+        soundid = "rbxassetid://17822737046",
+        animationid = "rbxassetid://17824995184",
+        positionoffset = Vector3.new(-0.13, -0.24, -1.80),
+        rotationoffset = Vector3.new(89.05, 96.63, 180.00),
+    },
+    ["Green Dagger"] = {
+        soundid = "rbxassetid://17822741762",
+        animationid = "rbxassetid://17825004320",
+        positionoffset = Vector3.new(-0.13, -0.24, -1.07),
+        rotationoffset = Vector3.new(89.05, 96.63, 180.00),
+    },
+    ["Red Dagger"] = {
+        soundid = "rbxassetid://17822952417",
+        animationid = "rbxassetid://17825008844",
+        positionoffset = Vector3.new(-0.13, -0.24, -1.07),
+        rotationoffset = Vector3.new(89.05, 96.63, 180.00),
+    },
+    ["Portal"] = {
+        soundid = "rbxassetid://16058846352",
+        animationid = "rbxassetid://16058633881",
+        positionoffset = Vector3.new(-0.13, -0.35, -0.57),
+        rotationoffset = Vector3.new(89.05, 96.63, 180.00),
+    },
+    ["Emerald Butterfly"] = {
+        soundid = "rbxassetid://14931902491",
+        animationid = "rbxassetid://14918231706",
+        positionoffset = Vector3.new(-0.02, -0.30, -0.65),
+        rotationoffset = Vector3.new(180.00, 90.95, 180.00),
+    },
+    ["Boy"] = {
+        soundid = "rbxassetid://18765078331",
+        animationid = "rbxassetid://18789158908",
+        positionoffset = Vector3.new(-0.02, -0.09, -0.73),
+        rotationoffset = Vector3.new(89.05, -88.11, 180.00),
+    },
+    ["Girl"] = {
+        soundid = "rbxassetid://18765078331",
+        animationid = "rbxassetid://18789162944",
+        positionoffset = Vector3.new(-0.02, -0.16, -0.73),
+        rotationoffset = Vector3.new(89.05, -88.11, 180.00),
+    },
+    ["Dragon"] = {
+        soundid = "rbxassetid://14217789230",
+        animationid = "rbxassetid://14217804400",
+        positionoffset = Vector3.new(-0.02, -0.32, -0.98),
+        rotationoffset = Vector3.new(89.05, 90.95, 180.00),
+    },
+    ["Void"] = {
+        soundid = "rbxassetid://14756591763",
+        animationid = "rbxassetid://14774699952",
+        positionoffset = Vector3.new(-0.02, -0.22, -0.85),
+        rotationoffset = Vector3.new(180.00, 90.95, 180.00),
+    },
+    ["Wild West"] = {
+        soundid = "rbxassetid://16058689026",
+        animationid = "rbxassetid://16058148839",
+        positionoffset = Vector3.new(-0.02, -0.24, -1.15),
+        rotationoffset = Vector3.new(-91.89, 90.95, 180.00),
+    },
+    ["Iced Out"] = {
+        soundid = "rbxassetid://14924261405",
+        animationid = "rbxassetid://18465353361",
+        positionoffset = Vector3.new(0.02, -0.08, 0.99),
+        rotationoffset = Vector3.new(180.00, -90.95, -180.00),
+    },
+    ["Reptile"] = {
+        soundid = "rbxassetid://18765103349",
+        animationid = "rbxassetid://18788955930",
+        positionoffset = Vector3.new(-0.03, -0.06, -0.92),
+        rotationoffset = Vector3.new(168.63, 90.00, -180.00),
+    },
+    ["Emerald"] = {
+        soundid = "",
+        animationid = "",
+        positionoffset = Vector3.new(-0.03, -0.06, -0.92),
+        rotationoffset = Vector3.new(168.63, 90.00, 108.00),
+    },
+    ["Ribbon"] = {
+        soundid = "rbxassetid://130974579277249",
+        animationid = "rbxassetid://124102609796063",
+        positionoffset = Vector3.new(0.02, -0.25, -0.05),
+        rotationoffset = Vector3.new(90.00, 0.00, 180.00),
+    },
+}
+
+local function clearmesh(tool, exclude)
+    for _, child in ipairs(tool:GetDescendants()) do
+        if child:IsA("MeshPart") and child ~= exclude then
+            child:Destroy()
+        end
+    end
+end
+
+local function applygun(tool, name)
+    local orig
+    for _, descendant in ipairs(tool:GetDescendants()) do
+        if descendant:IsA("MeshPart") and descendant.Name ~= "CurrentSkin" then
+            orig = descendant
+            break
+        end
+    end
+    if not orig then
+        orig = tool:FindFirstChildOfClass("MeshPart")
+    end
+    if not orig then
+        return
+    end
+
+    local skinmodules = ReplicatedStorage:FindFirstChild("SkinModules")
+    if not skinmodules then
+        warn("SkinModules not found in ReplicatedStorage")
+        return
+    end
+
+    local ok, skinmodulesreq = pcall(function()
+        return require(skinmodules)
+    end)
+    if not ok or not skinmodulesreq then
+        warn("Failed to require SkinModules")
+        return
+    end
+
+    local info = skinmodulesreq[tool.Name] and skinmodulesreq[tool.Name][name]
+    if not info then
+        warn("Skin info not found for:", tool.Name, name)
+        return
+    end
+
+    clearmesh(tool, orig)
+
+    local skinpart = info.TextureID
+    if typeof(skinpart) == "Instance" then
+        local clone = skinpart:Clone()
+        clone.Parent = tool
+        clone.CFrame = orig.CFrame
+        clone.Name = "CurrentSkin"
+
+        local w = Instance.new("Weld")
+        w.Part0 = clone
+        w.Part1 = orig
+        w.C0 = info.CFrame:Inverse()
+        w.Parent = clone
+
+        orig.Transparency = 1
+    else
+        orig.TextureID = skinpart
+        orig.Transparency = 0
+    end
+
+    local handle = tool:FindFirstChild("Handle")
+    if handle then
+        local shoot = handle:FindFirstChild("ShootSound")
+        if shoot then
+            local skinassets = ReplicatedStorage:FindFirstChild("SkinAssets")
+            if skinassets then
+                local gunsounds = skinassets:FindFirstChild("GunShootSounds")
+                if gunsounds then
+                    local sounds = gunsounds:FindFirstChild(tool.Name)
+                    local obj = sounds and sounds:FindFirstChild(name)
+                    if obj then
+                        shoot.SoundId = obj.Value
+                    end
+                end
+            end
+        end
+
+        local skinassets = ReplicatedStorage:FindFirstChild("SkinAssets")
+        if skinassets then
+            local particlefolder = skinassets:FindFirstChild("GunHandleParticle")
+            if particlefolder then
+                local particlesource = particlefolder:FindFirstChild(name)
+                if particlesource then
+                    local pe = particlesource:FindFirstChild("ParticleEmitter")
+                    if pe then
+                        for _, existing in ipairs(handle:GetChildren()) do
+                            if existing:IsA("ParticleEmitter") then
+                                existing:Destroy()
+                            end
+                        end
+                        pe:Clone().Parent = handle
+                    end
+                end
+            end
+        end
+    end
+
+    tool:SetAttribute("SkinName", name)
+end
+
+local function cleanknife(tool)
+    local data = knifedata[tool]
+    if data then
+        if data.track then
+            data.track:Stop()
+            data.track:Destroy()
+            data.track = nil
+        end
+        if data.welds then
+            for _, w in ipairs(data.welds) do
+                if w then
+                    w:Destroy()
+                end
+            end
+        end
+        if data.sounds then
+            for _, s in ipairs(data.sounds) do
+                if s and s.Parent then
+                    s:Destroy()
+                end
+            end
+        end
+    end
+
+    local mesh = tool:FindFirstChild("Default")
+    if mesh then
+        for _, child in ipairs(mesh:GetChildren()) do
+            if child.Name == "Handle.R" or child:IsA("Model") or (child:IsA("BasePart") and child.Name ~= "Default") then
+                child:Destroy()
+            end
+        end
+        mesh.Transparency = 0
+    end
+
+    knifedata[tool] = nil
+end
+
+local function applyknife(char, tool, skin)
+    local skincfg = knifeskins[skin]
+    if not skincfg then
+        warn("Knife skin config not found:", skin)
+        return
+    end
+
+    local hum = char:FindFirstChild("Humanoid")
+    local rhand = char:FindFirstChild("RightHand")
+    if not hum or not rhand then
+        return
+    end
+
+    cleanknife(tool)
+    knifedata[tool] = {track = nil, welds = {}, sounds = {}}
+    local data = knifedata[tool]
+
+    local mesh = tool:FindFirstChild("Default")
+    if not mesh then
+        return
+    end
+    mesh.Transparency = 1
+
+    local skinmodules = ReplicatedStorage:FindFirstChild("SkinModules")
+    if not skinmodules then
+        warn("SkinModules not found")
+        return
+    end
+
+    local knives = skinmodules:FindFirstChild("Knives")
+    if not knives then
+        warn("Knives folder not found in SkinModules")
+        return
+    end
+
+    local skinmodel = knives:FindFirstChild(skin)
+    if not skinmodel then
+        warn("Skin model not found:", skin)
+        return
+    end
+
+    local clone = skinmodel:Clone()
+    clone.Name = skin
+
+    local handr = Instance.new("Part")
+    handr.Name = "Handle.R"
+    handr.Transparency = 1
+    handr.CanCollide = false
+    handr.Anchored = false
+    handr.Size = Vector3.new(0.001, 0.001, 0.001)
+    handr.Massless = true
+    handr.Parent = mesh
+
+    local m6d = Instance.new("Motor6D")
+    m6d.Name = "Handle.R"
+    m6d.Part0 = rhand
+    m6d.Part1 = handr
+    m6d.Parent = handr
+
+    local offset = CFrame.new(skincfg.positionoffset) * CFrame.Angles(
+        math.rad(skincfg.rotationoffset.X),
+        math.rad(skincfg.rotationoffset.Y),
+        math.rad(skincfg.rotationoffset.Z)
+    )
+
+    if clone:IsA("Model") then
+        if not clone.PrimaryPart then
+            for _, c in ipairs(clone:GetChildren()) do
+                if c:IsA("BasePart") then
+                    clone.PrimaryPart = c
+                    break
+                end
+            end
+        end
+        if clone.PrimaryPart then
+            for _, part in ipairs(clone:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    part.CanCollide = false
+                    part.Massless = true
+                    part.Anchored = false
+                    local w = Instance.new("Weld")
+                    w.Part0 = handr
+                    w.Part1 = part
+                    w.C0 = offset
+                    w.C1 = part.CFrame:ToObjectSpace(clone.PrimaryPart.CFrame)
+                    w.Parent = part
+                    table.insert(data.welds, w)
+                end
+            end
+        end
+        clone.Parent = mesh
+    elseif clone:IsA("BasePart") then
+        clone.CanCollide = false
+        clone.Massless = true
+        clone.Anchored = false
+
+        if clone:IsA("MeshPart") and skincfg.textureid then
+            clone.TextureID = skincfg.textureid
+        end
+
+        if skincfg.particle then
+            local skinassets = ReplicatedStorage:FindFirstChild("SkinAssets")
+            if skinassets then
+                local particlefolder = skinassets:FindFirstChild("GunHandleParticle")
+                if particlefolder then
+                    local particlesource = particlefolder:FindFirstChild(skin)
+                    if particlesource then
+                        local pe = particlesource:FindFirstChild("ParticleEmitter")
+                        if pe then
+                            pe:Clone().Parent = clone
+                        end
+                    end
+                end
+            end
+        end
+
+        clone.Parent = mesh
+        local w = Instance.new("Weld")
+        w.Part0 = handr
+        w.Part1 = clone
+        w.C0 = offset
+        w.Parent = clone
+        table.insert(data.welds, w)
+    end
+
+    local animator = hum:FindFirstChildOfClass("Animator")
+    if not animator then
+        animator = Instance.new("Animator")
+        animator.Parent = hum
+    end
+
+    if skincfg.animationid and skincfg.animationid ~= "" then
+        local anim = Instance.new("Animation")
+        anim.AnimationId = skincfg.animationid
+        local track = animator:LoadAnimation(anim)
+        track.Looped = false
+        track:Play()
+        data.track = track
+        anim:Destroy()
+        track.Ended:Once(function()
+            if data.track == track then
+                data.track = nil
+            end
+            track:Destroy()
+        end)
+    end
+
+    if skincfg.soundid and skincfg.soundid ~= "" then
+        local snd = Instance.new("Sound")
+        snd.SoundId = skincfg.soundid
+        snd.Parent = Workspace
+        snd:Play()
+        table.insert(data.sounds, snd)
+        snd.Ended:Connect(function()
+            snd:Destroy()
+        end)
+    end
+
+    tool:SetAttribute("CurrentKnifeSkin", skin)
+end
+
+local function setuptool(tool)
+    if not tool:IsA("Tool") then
+        return
+    end
+    if toolregistry[tool] then
+        return
+    end
+
+    toolregistry[tool] = true
+
+    tool.Equipped:Connect(function()
+        if not cfg.skins.enabled then
+            return
+        end
+
+        local char = tool.Parent
+        if char ~= localplayer.Character then
+            return
+        end
+
+        local skin = cfg.skins.weapons[tool.Name]
+        if not skin or skin == "" then
+            return
+        end
+
+        if tool.Name == "[Knife]" then
+            applyknife(char, tool, skin)
+        else
+            applygun(tool, skin)
+        end
+
+        updateSkinMenu(tool)
+    end)
+
+    tool.Unequipped:Connect(function()
+        if tool.Name == "[Knife]" then
+            cleanknife(tool)
+        end
+        updateSkinMenu(getEquippedTool())
+    end)
+
+    if tool.Parent == localplayer.Character then
+        if not cfg.skins.enabled then
+            return
+        end
+
+        local skin = cfg.skins.weapons[tool.Name]
+        if skin and skin ~= "" then
+            if tool.Name == "[Knife]" then
+                task.spawn(function()
+                    applyknife(localplayer.Character, tool, skin)
+                end)
+            else
+                task.spawn(function()
+                    applygun(tool, skin)
+                end)
+            end
+        end
+    end
+end
+
+local function watchchar(char)
+    if not char then
+        return
+    end
+
+    for _, child in ipairs(char:GetChildren()) do
+        if child:IsA("Tool") then
+            setuptool(child)
+        end
+    end
+
+    char.ChildAdded:Connect(function(child)
+        if child:IsA("Tool") then
+            setuptool(child)
+        end
+    end)
+end
+
+local function refreshTools()
+    if localplayer.Backpack then
+        for _, tool in ipairs(localplayer.Backpack:GetChildren()) do
+            if tool:IsA("Tool") then
+                setuptool(tool)
+            end
+        end
+    end
+
+    if localplayer.Character then
+        for _, tool in ipairs(localplayer.Character:GetChildren()) do
+            if tool:IsA("Tool") then
+                setuptool(tool)
+            end
+        end
+    end
+
+    updateSkinMenu(getEquippedTool())
+end
+
+local function createButton(parent, text, xPos, yPos, width, height, bgColor)
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.new(0, width, 0, height)
+    button.Position = UDim2.new(0, xPos, 0, yPos)
+    button.BackgroundColor3 = bgColor or Color3.fromRGB(132, 92, 255)
+    button.Text = text
+    button.TextColor3 = Color3.fromRGB(255, 255, 255)
+    button.Font = Enum.Font.GothamBold
+    button.TextSize = 13
+    button.BorderSizePixel = 0
+    button.Parent = parent
+    Instance.new("UICorner", button).CornerRadius = UDim.new(0, 8)
+    return button
+end
+
+local function createLabel(parent, text, xPos, yPos, width, height, textSize)
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(0, width, 0, height)
+    label.Position = UDim2.new(0, xPos, 0, yPos)
+    label.BackgroundTransparency = 1
+    label.Font = Enum.Font.Gotham
+    label.Text = text
+    label.TextSize = textSize or 14
+    label.TextColor3 = Color3.fromRGB(225, 215, 255)
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.TextYAlignment = Enum.TextYAlignment.Top
+    label.TextWrapped = true
+    label.Parent = parent
+    return label
+end
+
+local function createGui()
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "Angelbounds Skin Changer ♥"
+    screenGui.ResetOnSpawn = false
+    screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    screenGui.Parent = CoreGui
+
+    if syn and syn.protect_gui then
+        syn.protect_gui(screenGui)
+    end
+
+    local shadowFrame = Instance.new("Frame")
+    shadowFrame.Name = "ShadowFrame"
+    shadowFrame.Size = UDim2.new(0, 460, 0, 330)
+    shadowFrame.Position = UDim2.new(0.5, -230, 0.5, -165)
+    shadowFrame.BackgroundColor3 = Color3.fromRGB(76, 52, 125)
+    shadowFrame.BackgroundTransparency = 0.55
+    shadowFrame.BorderSizePixel = 0
+    shadowFrame.Parent = screenGui
+    Instance.new("UICorner", shadowFrame).CornerRadius = UDim.new(0, 20)
+
+    local mainFrame = Instance.new("Frame")
+    mainFrame.Name = "MainFrame"
+    mainFrame.Size = UDim2.new(0, 420, 0, 300)
+    mainFrame.Position = UDim2.new(0, 10, 0, 10)
+    mainFrame.BackgroundColor3 = Color3.fromRGB(34, 24, 59)
+    mainFrame.BorderSizePixel = 0
+    mainFrame.Parent = shadowFrame
+    local mainCorner = Instance.new("UICorner", mainFrame)
+    mainCorner.CornerRadius = UDim.new(0, 20)
+    local mainStroke = Instance.new("UIStroke")
+    mainStroke.Color = Color3.fromRGB(140, 95, 255)
+    mainStroke.Thickness = 2
+    mainStroke.Parent = mainFrame
+
+    local titleBar = Instance.new("Frame")
+    titleBar.Size = UDim2.new(1, 0, 0, 64)
+    titleBar.Position = UDim2.new(0, 0, 0, 0)
+    titleBar.BackgroundColor3 = Color3.fromRGB(91, 62, 170)
+    titleBar.BorderSizePixel = 0
+    titleBar.Parent = mainFrame
+    Instance.new("UICorner", titleBar).CornerRadius = UDim.new(0, 20)
+
+    local uiVisible = true
+    local lastOpenBtnPosition = UDim2.new(0.8, 0, 0.1, 0)
+
+    local function destroyOpenGui()
+        local existing = player:FindFirstChild("PlayerGui") and player.PlayerGui:FindFirstChild("AngelOpenGui")
+        if existing then
+            existing:Destroy()
+        end
+    end
+
+    local function createOpenButton()
+        destroyOpenGui()
+
+        local playerGui = player:WaitForChild("PlayerGui")
+        local openGui = Instance.new("ScreenGui")
+        openGui.Name = "AngelOpenGui"
+        openGui.IgnoreGuiInset = true
+        openGui.ResetOnSpawn = false
+        openGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        openGui.DisplayOrder = 1000
+        openGui.Parent = playerGui
+
+        local openBtn = Instance.new("TextButton")
+        openBtn.Name = "AngelOpenBtn"
+        openBtn.Size = UDim2.new(0, 55, 0, 24)
+        openBtn.Position = lastOpenBtnPosition
+        openBtn.AnchorPoint = Vector2.new(0, 0)
+        openBtn.BackgroundColor3 = Color3.fromRGB(170, 130, 255)
+        openBtn.Text = "♡"
+        openBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        openBtn.Font = Enum.Font.GothamBold
+        openBtn.TextSize = 12
+        openBtn.AutoButtonColor = false
+        openBtn.ZIndex = 999
+        openBtn.Parent = openGui
+        Instance.new("UICorner", openBtn).CornerRadius = UDim.new(0, 6)
+
+        local openDragStart = Vector2.new()
+        local openStartPos = Vector2.new()
+        local openWasDragged = false
+        local openDragInput = nil
+        local draggingOpen = false
+        local dragThreshold = 10
+
+        local function updateOpenBtnPosition(input)
+            local delta = input.Position - openDragStart
+            local viewport = workspace.CurrentCamera.ViewportSize
+            local newX = math.clamp(openStartPos.X + delta.X, 0, math.max(0, viewport.X - openBtn.AbsoluteSize.X))
+            local newY = math.clamp(openStartPos.Y + delta.Y, 0, math.max(0, viewport.Y - openBtn.AbsoluteSize.Y))
+            openBtn.Position = UDim2.new(0, newX, 0, newY)
+        end
+
+        openBtn.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                draggingOpen = true
+                openDragStart = input.Position
+                openStartPos = openBtn.AbsolutePosition
+                openWasDragged = false
+                openDragInput = input
+
+                input.Changed:Connect(function()
+                    if input.UserInputState == Enum.UserInputState.End then
+                        draggingOpen = false
+                        openDragInput = nil
+                    end
+                end)
+            end
+        end)
+
+        openBtn.InputChanged:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+                openDragInput = input
+            end
+        end)
+
+        UserInputService.InputChanged:Connect(function(input)
+            if not draggingOpen or input ~= openDragInput then
+                return
+            end
+
+            local delta = input.Position - openDragStart
+            if delta.Magnitude > dragThreshold then
+                openWasDragged = true
+                updateOpenBtnPosition(input)
+                lastOpenBtnPosition = openBtn.Position
+            end
+        end)
+
+        openBtn.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                draggingOpen = false
+                openDragInput = nil
+                lastOpenBtnPosition = openBtn.Position
+            end
+        end)
+
+        openBtn.Activated:Connect(function()
+            if openWasDragged then
+                openWasDragged = false
+                return
+            end
+            shadowFrame.Visible = true
+            destroyOpenGui()
+        end)
+    end
+
+    local function hideGui()
+        shadowFrame.Visible = false
+        createOpenButton()
+    end
+
+    local function showGui()
+        shadowFrame.Visible = true
+        destroyOpenGui()
+    end
+
+    local greetingLabel = createLabel(titleBar, "Hello, " .. player.Name, 16, 10, 220, 20, 15)
+    greetingLabel.TextColor3 = Color3.fromRGB(236, 226, 255)
+    greetingLabel.Font = Enum.Font.GothamBold
+
+    local headerLabel = createLabel(titleBar, "Angelbounds Skin Changer ♥", 16, 30, 400, 22, 18)
+    headerLabel.TextColor3 = Color3.fromRGB(245, 240, 255)
+    headerLabel.Font = Enum.Font.GothamBold
+
+    local closeButton = createButton(titleBar, "♥", 390, 15, 28, 28, Color3.fromRGB(127, 87, 255))
+    closeButton.Font = Enum.Font.GothamBold
+    closeButton.TextSize = 20
+
+    equippedLabel = createLabel(mainFrame, "Equipped Tool: None", 20, 78, 240, 20, 15)
+    equippedLabel.TextColor3 = Color3.fromRGB(225, 214, 255)
+
+    selectedLabel = createLabel(mainFrame, "Selected Skin: " .. (selectedSkin or "None"), 20, 100, 280, 20, 15)
+    selectedLabel.TextColor3 = Color3.fromRGB(225, 214, 255)
+
+    local categoryLabel = createLabel(mainFrame, "Category: Knife", 20, 132, 240, 20, 16)
+    categoryLabel.TextColor3 = Color3.fromRGB(205, 182, 255)
+    categoryLabel.Font = Enum.Font.GothamBold
+
+    local statusLabel = createLabel(mainFrame, "Status: Waiting for knife", 190, 78, 200, 20, 15)
+    statusLabel.TextColor3 = Color3.fromRGB(225, 214, 255)
+
+    local buttonHolder = Instance.new("ScrollingFrame")
+    buttonHolder.Name = "ButtonHolder"
+    buttonHolder.Size = UDim2.new(1, -32, 0, 140)
+    buttonHolder.Position = UDim2.new(0, 16, 0, 152)
+    buttonHolder.BackgroundColor3 = Color3.fromRGB(49, 35, 86)
+    buttonHolder.BorderSizePixel = 0
+    buttonHolder.ScrollBarThickness = 8
+    buttonHolder.ScrollingDirection = Enum.ScrollingDirection.Y
+    buttonHolder.ScrollingEnabled = true
+    buttonHolder.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    buttonHolder.Parent = mainFrame
+    local buttonHolderCorner = Instance.new("UICorner", buttonHolder)
+    buttonHolderCorner.CornerRadius = UDim.new(0, 16)
+
+    local gridLayout = Instance.new("UIGridLayout")
+    gridLayout.CellSize = UDim2.new(0, 100, 0, 32)
+    gridLayout.CellPadding = UDim2.new(0, 8, 0, 8)
+    gridLayout.FillDirection = Enum.FillDirection.Horizontal
+    gridLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    gridLayout.Parent = buttonHolder
+
+    local buttonDefs = {
+        {label = "Clear", skin = ""},
+        {label = "Love Kukri", skin = "Love Kukri"},
+        {label = "Golden Age Tanto", skin = "Golden Age Tanto"},
+        {label = "GPO Prestige Knife", skin = "GPO-Knife Prestige"},
+        {label = "Boy", skin = "Boy"},
+        {label = "Girl", skin = "Girl"},
+        {label = "GPO Knife", skin = "GPO-Knife"},
+        {label = "Heaven", skin = "Heaven"},
+        {label = "Purple Dagger", skin = "Purple Dagger"},
+        {label = "Blue Dagger", skin = "Blue Dagger"},
+        {label = "Red Dagger", skin = "Red Dagger"},
+        {label = "Portal", skin = "Portal"},
+        {label = "Emerald Butterfly", skin = "Emerald Butterfly"},
+        {label = "Dragon", skin = "Dragon"},
+        {label = "Void", skin = "Void"},
+        {label = "Wild West", skin = "Wild West"},
+        {label = "Iced Out", skin = "Iced Out"},
+        {label = "Reptile", skin = "Reptile"},
+        {label = "Emerald", skin = "Emerald"},
+        {label = "Ribbon", skin = "Ribbon"},
+    }
+
+    local function makeSkinButton(def)
+        local skinButton = createButton(buttonHolder, def.label, 0, 0, 110, 34, Color3.fromRGB(132, 92, 255))
+        skinButton.Font = Enum.Font.GothamBold
+        skinButton.TextSize = (def.label == "GPO Prestige Knife") and 10 or 13
+        skinButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+        skinButton.TextWrapped = true
+        skinButton.TextXAlignment = Enum.TextXAlignment.Center
+        skinButton.TextYAlignment = Enum.TextYAlignment.Center
+        skinButton.MouseButton1Click:Connect(function()
+            if def.skin == "" then
+                local ok, message = clearCurrentSkin()
+                statusLabel.Text = "Status: " .. message
+                return
+            end
+
+            local tool = getEquippedTool()
+            if not tool then
+                statusLabel.Text = "Status: No tool equipped"
+                return
+            end
+
+            if tool.Name ~= "[Knife]" then
+                statusLabel.Text = "Status: Equip a knife"
+                return
+            end
+
+            selectedSkin = def.skin
+            cfg.skins.weapons[tool.Name] = selectedSkin
+            applyknife(localplayer.Character, tool, selectedSkin)
+            statusLabel.Text = "Status: Applied " .. def.label
+            if equippedLabel then
+                equippedLabel.Text = "Equipped Tool: " .. tool.Name
+            end
+        end)
+        return skinButton
+    end
+
+    for _, def in ipairs(buttonDefs) do
+        makeSkinButton(def)
+    end
+
+    buttonHolder.CanvasSize = UDim2.new(0, 0, 0, math.ceil(#buttonDefs / 5) * 42 + 16)
+
+    local dragFrame = Instance.new("Frame")
+    dragFrame.Size = UDim2.new(1, 0, 0, 64)
+    dragFrame.BackgroundTransparency = 1
+    dragFrame.Parent = titleBar
+
+    local dragging = false
+    local dragStart
+    local startPos
+
+    dragFrame.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = shadowFrame.Position
+        end
+    end)
+
+    dragFrame.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local delta = input.Position - dragStart
+            shadowFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+
+    closeButton.MouseButton1Click:Connect(hideGui)
+
+    refreshToolLabels(getEquippedTool())
+end
+
+createGui()
+
+if localplayer.Character then
+    watchchar(localplayer.Character)
+end
+
+localplayer.CharacterAdded:Connect(function(char)
+    watchchar(char)
+end)
+
+refreshTools()
