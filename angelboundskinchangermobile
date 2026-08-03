@@ -7,6 +7,18 @@ local CoreGui = game:GetService("CoreGui")
 local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local localplayer = player
 
+shared.Glory = shared.Glory or {
+    skins = {
+        enabled = true,
+        weapons = {
+            ["[Double-Barrel SG]"] = "Galaxy",
+            ["[Revolver]"] = "Galaxy",
+            ["[TacticalShotgun]"] = "Galaxy",
+            ["[Knife]"] = "GPO-Knife Prestige",
+        },
+    },
+}
+
 local cfg = shared.Glory
 local knifedata = {}
 local toolregistry = {}
