@@ -11,9 +11,6 @@ shared.Glory = shared.Glory or {
     skins = {
         enabled = true,
         weapons = {
-            ["[Double-Barrel SG]"] = "Galaxy",
-            ["[Revolver]"] = "Galaxy",
-            ["[TacticalShotgun]"] = "Galaxy",
             ["[Knife]"] = "GPO-Knife Prestige",
         },
     },
